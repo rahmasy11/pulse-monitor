@@ -1,0 +1,70 @@
+{{- if .Values.autoscaling.enabled }}
+# ──────────────────────────────────────────────────────────────
+# HorizontalPodAutoscaler v2
+#
+# Scales based on the CUSTOM METRIC: pulse_processing_latency_ms
+# This requires the Prometheus Adapter to be installed, which
+# bridges Prometheus metrics → Kubernetes Custom Metrics API.
+#
+# Install prometheus-adapter:
+#   helm install prometheus-adapter prometheus-community/prometheus-adapter \
+#     -n monitoring \
+#     -f prometheus-adapter-values.yaml
+# ──────────────────────────────────────────────────────────────
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "pulse-monitor.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pulse-monitor.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "pulse-monitor.fullname" . }}
+
+  minReplicas: {{ .Values.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.maxReplicas }}
+
+  metrics:
+    # ── Primary: Custom Prometheus metric ─────────────────────
+    # Scale when avg latency across all pods exceeds targetLatencyMs
+    - type: Pods
+      pods:
+        metric:
+          name: pulse_processing_latency_ms   # registered via prometheus-adapter
+        target:
+          type: AverageValue
+          averageValue: {{ .Values.autoscaling.targetLatencyMs }}m  # in milli-units = actual ms value
+
+    # ── Secondary: CPU (safety net) ───────────────────────────
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 80
+
+  behavior:
+    # Scale UP fast when latency spikes
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies:
+        - type: Pods
+          value: 2                  # Add up to 2 pods at a time
+          periodSeconds: 30
+        - type: Percent
+          value: 100                # Or double the current count
+          periodSeconds: 60
+      selectPolicy: Max             # Use whichever policy adds more pods
+
+    # Scale DOWN conservatively to avoid thrashing
+    scaleDown:
+      stabilizationWindowSeconds: {{ .Values.autoscaling.scaleDownStabilizationWindowSeconds }}
+      policies:
+        - type: Pods
+          value: 1                  # Remove at most 1 pod at a time
+          periodSeconds: 120
+      selectPolicy: Min
+{{- end }}

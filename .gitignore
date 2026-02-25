@@ -1,0 +1,54 @@
+# Terraform state files
+*.tfstate
+*.tfstate.*
+.terraform/
+
+# Local Terraform override files
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Crash logs, temporary files
+crash.log
+*.log
+
+# Kubernetes config / cache
+.kube/
+.kube/cache/
+.kube/config
+.kube/tmp/
+
+# Minikube / kind / local clusters
+minikube/
+kind/
+
+# Helm local files / charts
+charts/
+*.tgz
+
+# Prometheus / Grafana data
+prometheus-data/
+grafana-data/
+
+# Docker / container files
+*.env
+*.pid
+*.sock
+*.db
+*.tar
+*.tmp
+*.bak
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Python if any scripts
+__pycache__/
+*.pyc
+*.pyo
+
+# Node.js if any front-end
+node_modules/
+dist/

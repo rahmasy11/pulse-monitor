@@ -1,0 +1,123 @@
+# ──────────────────────────────────────────────────────────────
+# Alertmanager Configuration
+# Deploy as a Kubernetes Secret consumed by kube-prometheus-stack.
+#
+# kubectl create secret generic alertmanager-kube-prometheus-stack-alertmanager \
+#   --from-file=alertmanager.yaml=./alertmanager-config.yaml \
+#   -n monitoring
+# ──────────────────────────────────────────────────────────────
+
+global:
+  # How long to wait before re-sending a resolved notification
+  resolve_timeout: 5m
+  # Slack default (override per receiver)
+  slack_api_url: "https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK"
+
+# ── Templates ──────────────────────────────────────────────────
+templates:
+  - '/etc/alertmanager/config/*.tmpl'
+
+# ── Inhibition Rules ───────────────────────────────────────────
+# Critical alerts silence warnings for the same resource
+inhibit_rules:
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal:
+      - alertname
+      - pipeline
+      - service
+
+# ── Routing Tree ───────────────────────────────────────────────
+route:
+  # Default receiver for anything not matched below
+  receiver: "null"
+  group_by: ["alertname", "pipeline", "service"]
+  group_wait: 30s          # Wait 30s to batch alerts
+  group_interval: 5m       # Resend group after 5m if still firing
+  repeat_interval: 4h      # Repeat resolved/still-firing after 4h
+
+  routes:
+    # ── Critical alerts → #pulse-alerts-critical (page on-call) ──
+    - matchers:
+        - severity="critical"
+        - service="pulse-monitor"
+      receiver: slack-critical
+      group_wait: 10s        # Page fast on critical
+      repeat_interval: 30m   # Remind every 30min if unresolved
+      continue: false
+
+    # ── Warning alerts → #pulse-alerts-warnings ───────────────
+    - matchers:
+        - severity="warning"
+        - service="pulse-monitor"
+      receiver: slack-warnings
+      group_wait: 1m
+      repeat_interval: 2h
+      continue: false
+
+    # ── Platform team catch-all ────────────────────────────────
+    - matchers:
+        - team="platform"
+      receiver: slack-platform
+      continue: false
+
+# ── Receivers ──────────────────────────────────────────────────
+receivers:
+  - name: "null"
+    # Swallows alerts — used as default to avoid noise
+
+  - name: slack-critical
+    slack_configs:
+      - channel: "#pulse-alerts-critical"
+        send_resolved: true
+        username: "Alertmanager 🚨"
+        icon_emoji: ":fire:"
+        color: '{{ if eq .Status "firing" }}danger{{ else }}good{{ end }}'
+        title: |
+          {{ if eq .Status "firing" }}🔥 FIRING{{ else }}✅ RESOLVED{{ end }}:
+          {{ range .Alerts }}{{ .Annotations.summary }}{{ end }}
+        text: |
+          *Alert:* {{ range .Alerts }}{{ .Annotations.summary }}{{ "\n" }}{{ end }}
+          *Description:*
+          {{ range .Alerts }}{{ .Annotations.description }}{{ "\n" }}{{ end }}
+          *Labels:*
+          {{ range .Alerts }}{{ range .Labels.SortedPairs }}• {{ .Name }}: `{{ .Value }}`{{ "\n" }}{{ end }}{{ end }}
+          *Links:*
+          {{ range .Alerts }}
+          • <{{ .Annotations.runbook_url }}|📖 Runbook>
+          • <{{ .Annotations.dashboard_url }}|📊 Dashboard>
+          {{ end }}
+        # Actions let engineers ACK from Slack
+        actions:
+          - type: button
+            text: "🔕 Silence 1h"
+            url: '{{ (index .Alerts 0).GeneratorURL }}'
+          - type: button
+            text: "📊 Open Dashboard"
+            url: "https://grafana.example.com/d/pulse-monitor"
+            style: primary
+
+  - name: slack-warnings
+    slack_configs:
+      - channel: "#pulse-alerts-warnings"
+        send_resolved: true
+        username: "Alertmanager ⚠️"
+        icon_emoji: ":warning:"
+        color: 'warning'
+        title: |
+          ⚠️ {{ if eq .Status "firing" }}WARNING{{ else }}RESOLVED{{ end }}:
+          {{ range .Alerts }}{{ .Annotations.summary }}{{ end }}
+        text: |
+          {{ range .Alerts }}{{ .Annotations.description }}{{ "\n" }}{{ end }}
+
+  - name: slack-platform
+    slack_configs:
+      - channel: "#platform-engineering"
+        send_resolved: true
+        username: "Alertmanager"
+        icon_emoji: ":kubernetes:"
+        color: '{{ if eq .Status "firing" }}danger{{ else }}good{{ end }}'
+        title: "{{ range .Alerts }}{{ .Annotations.summary }}{{ end }}"
+        text: "{{ range .Alerts }}{{ .Annotations.description }}{{ end }}"

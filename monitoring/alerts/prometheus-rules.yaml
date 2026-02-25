@@ -1,0 +1,113 @@
+# ──────────────────────────────────────────────────────────────
+# PrometheusRule CRD
+# Defines alerting rules that Prometheus evaluates continuously.
+# Alertmanager routes fired alerts to Slack/PagerDuty/etc.
+# ──────────────────────────────────────────────────────────────
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: pulse-monitor-alerts
+  namespace: monitoring           # Must be in Prometheus namespace
+  labels:
+    # Match kube-prometheus-stack's ruleSelector
+    release: kube-prometheus-stack
+    app: kube-prometheus-stack
+spec:
+  groups:
+    # ── Group 1: Latency Alerts ─────────────────────────────────
+    - name: pulse.latency
+      interval: 30s               # Evaluate every 30 seconds
+      rules:
+        # ── Warning: Latency > 300ms for 1 minute ───────────────
+        - alert: PulseHighLatencyWarning
+          expr: |
+            avg(pulse_processing_latency_ms) by (pipeline) > 300
+          for: 1m
+          labels:
+            severity: warning
+            team: platform
+            service: pulse-monitor
+          annotations:
+            summary: "Pulse Monitor latency elevated on {{ $labels.pipeline }}"
+            description: |
+              Pipeline '{{ $labels.pipeline }}' has average latency of
+              {{ $value | humanize }}ms (threshold: 300ms).
+              Check for upstream pressure or resource contention.
+            runbook_url: "https://wiki.example.com/runbooks/pulse-latency"
+            dashboard_url: "https://grafana.example.com/d/pulse-monitor"
+
+        # ── Critical: Latency > 500ms for 2 minutes → Slack/Page ─
+        - alert: PulseCriticalLatency
+          expr: |
+            avg(pulse_processing_latency_ms) by (pipeline) > 500
+          for: 2m                 # Must persist 2 min before firing
+          labels:
+            severity: critical
+            team: platform
+            service: pulse-monitor
+            # Routes to 'slack-critical' receiver in Alertmanager config
+            alertmanager_route: slack-critical
+          annotations:
+            summary: "🔥 CRITICAL: Pulse latency exceeds 500ms on {{ $labels.pipeline }}"
+            description: |
+              CRITICAL: Pipeline '{{ $labels.pipeline }}' latency is
+              {{ $value | humanize }}ms — exceeding SLO threshold of 500ms
+              for more than 2 minutes. Immediate investigation required.
+
+              Possible causes:
+              - Resource exhaustion (check CPU/Memory limits)
+              - Downstream dependency slowness
+              - Traffic spike requiring HPA scale-out
+            runbook_url: "https://wiki.example.com/runbooks/pulse-latency-critical"
+            dashboard_url: "https://grafana.example.com/d/pulse-monitor"
+
+    # ── Group 2: Availability Alerts ────────────────────────────
+    - name: pulse.availability
+      interval: 60s
+      rules:
+        # Pod count below minimum
+        - alert: PulseLowReplicaCount
+          expr: |
+            kube_deployment_status_replicas_available{deployment="pulse-monitor"} < 2
+          for: 3m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "Pulse Monitor has fewer than 2 available replicas"
+            description: |
+              Only {{ $value }} replica(s) available. Minimum is 2.
+              Check pod events: kubectl describe pods -l app=pulse-monitor
+
+        # Readiness probe failures
+        - alert: PulseReadinessFailures
+          expr: |
+            rate(prober_probe_total{
+              pod=~"pulse-monitor.*",
+              probe_type="Readiness",
+              result="failed"
+            }[5m]) > 0.1
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pulse pods failing readiness checks"
+            description: "Readiness probe failure rate: {{ $value | humanizeDuration }}"
+
+    # ── Group 3: Event Processing Alerts ────────────────────────
+    - name: pulse.events
+      interval: 60s
+      rules:
+        # Event processing rate dropped to zero
+        - alert: PulseEventProcessingStalled
+          expr: |
+            rate(pulse_total_events_processed[5m]) == 0
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "Pulse event processing has stalled"
+            description: |
+              No events processed in the last 5 minutes on pipeline '{{ $labels.pipeline }}'.
+              The simulation loop may have crashed.

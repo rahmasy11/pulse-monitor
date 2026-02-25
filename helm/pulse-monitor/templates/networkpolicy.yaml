@@ -1,0 +1,70 @@
+{{- if .Values.networkPolicy.enabled }}
+# ──────────────────────────────────────────────────────────────
+# NetworkPolicy — Zero-Trust Traffic Isolation
+#
+# DEFAULT DENY ALL ingress to pulse pods.
+# Explicitly allow only:
+#   1. Ingress controller pods (serve user traffic)
+#   2. Prometheus pods (scrape /metrics)
+#
+# Requires a CNI that enforces NetworkPolicy (Calico, Cilium, etc.)
+# ──────────────────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "pulse-monitor.fullname" . }}-netpol
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pulse-monitor.labels" . | nindent 4 }}
+spec:
+  # Apply policy to all Pulse pods
+  podSelector:
+    matchLabels:
+      {{- include "pulse-monitor.selectorLabels" . | nindent 6 }}
+
+  # Only define ingress rules (egress unrestricted — allow DNS, external calls)
+  policyTypes:
+    - Ingress
+    - Egress
+
+  ingress:
+    # ── Rule 1: Allow traffic from Ingress Controller ──────────
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressControllerNamespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8000
+
+    # ── Rule 2: Allow Prometheus scraping ─────────────────────
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.prometheusNamespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 8000
+
+    # ── Rule 3: Allow inter-pod communication (same namespace) ─
+    # Remove this rule for stricter isolation
+    - from:
+        - podSelector: {}    # any pod in the same namespace
+
+  egress:
+    # Allow DNS resolution (required for all pods)
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+    # Allow all outbound traffic (restrict further if needed)
+    - {}
+{{- end }}

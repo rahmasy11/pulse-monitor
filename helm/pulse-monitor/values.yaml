@@ -1,0 +1,164 @@
+# ──────────────────────────────────────────────────────────────
+# pulse-monitor/values.yaml
+# Override any value via: helm install ... -f my-overrides.yaml
+# ──────────────────────────────────────────────────────────────
+
+replicaCount: 2
+
+image:
+  repository: your-registry/pulse-monitor   # ← Replace with your registry
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+nameOverride: ""
+fullnameOverride: ""
+
+# ── Service ────────────────────────────────────────────────────
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8000
+  # Named port required by ServiceMonitor
+  portName: http-metrics
+
+# ── Resource Quotas ────────────────────────────────────────────
+# Sized for 4-core / 8Gi nodes — adjust for your cluster
+resources:
+  requests:
+    cpu: "100m"
+    memory: "128Mi"
+  limits:
+    cpu: "500m"
+    memory: "256Mi"
+
+# ── Probes ─────────────────────────────────────────────────────
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: 8000
+  initialDelaySeconds: 10
+  periodSeconds: 15
+  failureThreshold: 3
+  timeoutSeconds: 5
+
+readinessProbe:
+  httpGet:
+    path: /readyz
+    port: 8000
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  failureThreshold: 3
+  timeoutSeconds: 3
+
+# ── HPA (v2) ───────────────────────────────────────────────────
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  # Target 300ms avg latency before scaling out
+  targetLatencyMs: 300
+  # Stabilize scale-down: wait 5min before removing pods
+  scaleDownStabilizationWindowSeconds: 300
+
+# ── ServiceMonitor (Prometheus auto-discovery) ──────────────────
+serviceMonitor:
+  enabled: true
+  # Must match the release label of kube-prometheus-stack
+  prometheusRelease: kube-prometheus-stack
+  scrapeInterval: "15s"
+  path: /metrics
+
+# ── Network Policy ─────────────────────────────────────────────
+networkPolicy:
+  enabled: true
+  # CIDR of your Ingress controller pods (adjust for your setup)
+  ingressControllerNamespace: ingress-nginx
+  prometheusNamespace: monitoring
+
+# ── Pod Security ───────────────────────────────────────────────
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1001
+  runAsGroup: 1001
+  fsGroup: 1001
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# ── Labels & Annotations ───────────────────────────────────────
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8000"
+  prometheus.io/path: "/metrics"
+
+commonLabels:
+  app.kubernetes.io/component: observability-demo
+  app.kubernetes.io/part-of: pulse-platform
+
+# ── Ingress ────────────────────────────────────────────────────
+ingress:
+  enabled: false   # Enable and configure for your cluster
+  className: nginx
+  annotations: {}
+  hosts:
+    - host: pulse.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+# ── Node placement ─────────────────────────────────────────────
+nodeSelector: {}
+tolerations: []
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - pulse-monitor
+          topologyKey: kubernetes.io/hostname
+
+#____________Grafana_________________________
+# Example values for kube-prometheus-stack (Grafana)
+#____________Grafana_________________________
+#____________Grafana_________________________
+grafana:
+  # 1. Disable the failing init container
+  initChownData:
+    enabled: false
+
+  # 2. Force the pod to run as the Grafana user/group (472)
+  # This matches the permissions needed for /var/lib/grafana
+  podSecurityContext:
+    runAsUser: 472
+    runAsGroup: 472
+    fsGroup: 472
+
+  # 3. Use Kind's default storage class instead of a manual hostPath PVC
+  persistence:
+    enabled: true
+    storageClassName: standard 
+    size: 5Gi
+    accessModes:
+      - ReadWriteOnce
+
+  # --- Keep your existing dashboard logic below ---
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: 'default'
+          # ... rest of your config

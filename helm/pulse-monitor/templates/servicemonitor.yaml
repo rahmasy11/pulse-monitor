@@ -1,0 +1,54 @@
+{{- if .Values.serviceMonitor.enabled }}
+# ──────────────────────────────────────────────────────────────
+# ServiceMonitor CRD
+# Tells the Prometheus Operator to scrape our service automatically.
+# The operator watches for ServiceMonitor resources and rebuilds
+# its scrape config — no manual prometheus.yml editing needed.
+# ──────────────────────────────────────────────────────────────
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "pulse-monitor.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pulse-monitor.labels" . | nindent 4 }}
+    # CRITICAL: This label must match the Prometheus Operator's
+    # serviceMonitorSelector. kube-prometheus-stack uses:
+    #   serviceMonitorSelector:
+    #     matchLabels:
+    #       release: <helmReleaseName>
+    release: {{ .Values.serviceMonitor.prometheusRelease }}
+spec:
+  # Which services to monitor — matches by label
+  selector:
+    matchLabels:
+      {{- include "pulse-monitor.selectorLabels" . | nindent 6 }}
+  
+  # Namespaces to look in for matching services
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+
+  endpoints:
+    - port: {{ .Values.service.portName }}
+      path: {{ .Values.serviceMonitor.path }}
+      interval: {{ .Values.serviceMonitor.scrapeInterval }}
+      scheme: http
+      # relabelings let you enrich metrics with K8s metadata
+      relabelings:
+        - action: replace
+          sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: node
+        - action: replace
+          sourceLabels: [__meta_kubernetes_namespace]
+          targetLabel: namespace
+        - action: replace
+          sourceLabels: [__meta_kubernetes_pod_name]
+          targetLabel: pod
+      # metricRelabelings: drop noisy metrics to save cardinality
+      metricRelabelings:
+        # Drop high-cardinality Python internal metrics we don't need
+        - sourceLabels: [__name__]
+          regex: "python_gc_objects_uncollectable_total"
+          action: drop
+{{- end }}

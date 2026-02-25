@@ -1,0 +1,75 @@
+# ──────────────────────────────────────────────────────────────
+# prometheus-adapter-values.yaml
+#
+# Bridges Prometheus metrics → Kubernetes Custom Metrics API
+# so HPA v2 can scale on pulse_processing_latency_ms.
+#
+# Install:
+#   helm install prometheus-adapter prometheus-community/prometheus-adapter \
+#     --namespace monitoring \
+#     -f prometheus-adapter-values.yaml
+# ──────────────────────────────────────────────────────────────
+
+prometheus:
+  url: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local
+  port: 9090
+
+rules:
+  custom:
+    # ── Register pulse_processing_latency_ms as a custom metric ──
+    - seriesQuery: 'pulse_processing_latency_ms{namespace!="",pod!=""}'
+      resources:
+        overrides:
+          namespace: { resource: namespace }
+          pod: { resource: pod }
+      name:
+        matches: "pulse_processing_latency_ms"
+        as: "pulse_processing_latency_ms"
+      metricsQuery: 'avg(<<.Series>>{<<.LabelMatchers>>}) by (<<.GroupBy>>)'
+
+    # ── Register event rate metric (optional secondary HPA signal) ─
+    - seriesQuery: 'pulse_total_events_processed_total{namespace!="",pod!=""}'
+      resources:
+        overrides:
+          namespace: { resource: namespace }
+          pod: { resource: pod }
+      name:
+        matches: "pulse_total_events_processed_total"
+        as: "pulse_events_per_second"
+      metricsQuery: 'avg(rate(<<.Series>>{<<.LabelMatchers>>}[2m])) by (<<.GroupBy>>)'
+
+  # External metrics (for reference — useful with KEDA)
+  external: []
+
+  # Resource metrics (CPU/Memory pass-through)
+  resource:
+    cpu:
+      containerQuery: |
+        sum by (<<.GroupBy>>) (
+          rate(container_cpu_usage_seconds_total{container!="",<<.LabelMatchers>>}[2m])
+        )
+      nodeQuery: |
+        sum by (<<.GroupBy>>) (
+          rate(container_cpu_usage_seconds_total{container!="",<<.LabelMatchers>>}[2m])
+        )
+      resources:
+        overrides:
+          namespace: { resource: namespace }
+          node: { resource: node }
+          pod: { resource: pod }
+      containerLabel: container
+    memory:
+      containerQuery: |
+        sum by (<<.GroupBy>>) (
+          container_memory_working_set_bytes{container!="",<<.LabelMatchers>>}
+        )
+      nodeQuery: |
+        sum by (<<.GroupBy>>) (
+          container_memory_working_set_bytes{<<.LabelMatchers>>}
+        )
+      resources:
+        overrides:
+          namespace: { resource: namespace }
+          node: { resource: node }
+          pod: { resource: pod }
+      containerLabel: container
